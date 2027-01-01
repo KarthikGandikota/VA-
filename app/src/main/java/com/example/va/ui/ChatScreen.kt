@@ -92,6 +92,12 @@ fun ChatRoute(viewModel: ChatViewModel = viewModel()) {
         onOpenAccessibility = {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         },
+        onToggleDashboard = viewModel::toggleDashboard,
+        onRefreshInspector = viewModel::refreshInspector,
+        onToggleServer = viewModel::toggleControlServer,
+        onClearMemory = viewModel::clearMemory,
+        onConfirmSensitive = viewModel::confirmSensitiveAction,
+        onEmergencyStop = viewModel::emergencyStop,
         onMic = {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -119,7 +125,23 @@ fun ChatScreen(
     onToggleHistory: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onMic: () -> Unit,
+    onToggleDashboard: () -> Unit = {},
+    onRefreshInspector: () -> Unit = {},
+    onToggleServer: () -> Unit = {},
+    onClearMemory: () -> Unit = {},
+    onConfirmSensitive: () -> Unit = {},
+    onEmergencyStop: () -> Unit = {},
 ) {
+    if (state.showDashboard) {
+        DashboardScreen(
+            state = state,
+            onRefresh = onRefreshInspector,
+            onToggleServer = onToggleServer,
+            onClearMemory = onClearMemory,
+            onBack = onToggleDashboard,
+        )
+        return
+    }
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -143,6 +165,12 @@ fun ChatScreen(
                         }
                         TextButton(onClick = onToggleHistory) {
                             Text(if (state.showTaskHistory) "Chat" else "Tasks")
+                        }
+                        TextButton(onClick = onToggleDashboard) {
+                            Text("Inspect")
+                        }
+                        TextButton(onClick = onEmergencyStop) {
+                            Text("Stop all")
                         }
                     }
                     if (state.ttsReady && state.isModelLoaded) {
@@ -175,6 +203,16 @@ fun ChatScreen(
                     )
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+            }
+
+            state.pendingConfirmation?.let { pending ->
+                Card(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Confirm sensitive action", fontWeight = FontWeight.SemiBold)
+                        Text(pending, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = onConfirmSensitive) { Text("Confirm and continue") }
+                    }
                 }
             }
 

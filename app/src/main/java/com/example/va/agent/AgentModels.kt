@@ -19,6 +19,7 @@ data class AgentTool(
     val parameters: List<ToolParameter>,
     val timeoutMs: Long = 8_000L,
     val changesUi: Boolean = false,
+    val permissions: List<String> = emptyList(),
     val execute: suspend (Map<String, Any?>) -> ActionResult,
 )
 

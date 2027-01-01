@@ -13,6 +13,10 @@ data class DeviceInfo(
     val heightPx: Int,
     val accessibilityEnabled: Boolean,
     val foregroundPackage: String?,
+    val androidVersion: String = "",
+    val densityDpi: Int = 0,
+    val orientation: String = "unknown",
+    val activityName: String? = null,
 )
 
 data class ScreenCapture(
@@ -39,4 +43,23 @@ interface DeviceController {
     suspend fun captureScreen(): Result<ScreenCapture>
     fun deviceInfo(): DeviceInfo
     fun lastSnapshot(): UiTreeSnapshot?
+
+    suspend fun longPress(x: Int, y: Int, durationMs: Long): Result<Unit> =
+        Result.failure(UnsupportedOperationException("long_press is not supported by this controller."))
+
+    suspend fun doubleTap(x: Int, y: Int): Result<Unit> =
+        Result.failure(UnsupportedOperationException("double_tap is not supported by this controller."))
+
+    suspend fun clearText(elementId: String?): Result<Unit> =
+        Result.failure(UnsupportedOperationException("clear_text is not supported by this controller."))
+
+    suspend fun pressEnter(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("press_enter is not supported by this controller."))
+
+    fun currentActivity(): String? = lastSnapshot()?.activityName
+
+    fun screenSize(): Pair<Int, Int> {
+        val info = deviceInfo()
+        return info.widthPx to info.heightPx
+    }
 }

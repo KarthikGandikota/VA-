@@ -2,6 +2,7 @@ package com.example.va.device
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +69,9 @@ class AndroidDeviceController(
         val current = snapshot ?: service.dumpTree().also { snapshot = it }
         val node = current.findById(elementId)
             ?: return@withContext Result.failure(IllegalArgumentException("Unknown element_id '$elementId'. Observe the UI tree first."))
+        if (!node.enabled) {
+            return@withContext Result.failure(IllegalStateException("Element $elementId is disabled."))
+        }
         if (!service.clickElement(node)) {
             return@withContext Result.failure(IllegalStateException("Could not tap ${node.label.ifBlank { elementId }}."))
         }
@@ -76,15 +80,19 @@ class AndroidDeviceController(
         Result.success(node)
     }
 
-    override suspend fun tapCoordinates(x: Int, y: Int): Result<Unit> = withContext(Dispatchers.Main) {
-        val service = VaAccessibilityService.instance
-            ?: return@withContext Result.failure(accessibilityMissing())
-        if (!service.tap(x, y)) {
-            return@withContext Result.failure(IllegalStateException("Tap gesture was rejected."))
-        }
-        delay(300)
-        snapshot = service.dumpTree()
-        Result.success(Unit)
+    override suspend fun tapCoordinates(x: Int, y: Int): Result<Unit> = gesture("tap") { service ->
+        if (!insideScreen(x, y)) error("Coordinates ($x, $y) are outside the current screen.")
+        if (!service.tap(x, y)) error("Tap gesture was rejected.")
+    }
+
+    override suspend fun longPress(x: Int, y: Int, durationMs: Long): Result<Unit> = gesture("long_press") { service ->
+        if (!insideScreen(x, y)) error("Coordinates ($x, $y) are outside the current screen.")
+        if (!service.longPress(x, y, durationMs)) error("Long press was rejected.")
+    }
+
+    override suspend fun doubleTap(x: Int, y: Int): Result<Unit> = gesture("double_tap") { service ->
+        if (!insideScreen(x, y)) error("Coordinates ($x, $y) are outside the current screen.")
+        if (!service.doubleTap(x, y)) error("Double tap was rejected.")
     }
 
     override suspend fun swipe(
@@ -93,26 +101,17 @@ class AndroidDeviceController(
         endX: Int,
         endY: Int,
         durationMs: Long,
-    ): Result<Unit> = withContext(Dispatchers.Main) {
-        val service = VaAccessibilityService.instance
-            ?: return@withContext Result.failure(accessibilityMissing())
-        if (!service.swipe(startX, startY, endX, endY, durationMs)) {
-            return@withContext Result.failure(IllegalStateException("Swipe gesture was rejected."))
+    ): Result<Unit> = gesture("swipe") { service ->
+        if (!insideScreen(startX, startY) || !insideScreen(endX, endY)) {
+            error("Swipe coordinates are outside the current screen.")
         }
-        delay(350)
-        snapshot = service.dumpTree()
-        Result.success(Unit)
+        if (!service.swipe(startX, startY, endX, endY, durationMs)) {
+            error("Swipe gesture was rejected.")
+        }
     }
 
-    override suspend fun scroll(direction: String): Result<Unit> = withContext(Dispatchers.Main) {
-        val service = VaAccessibilityService.instance
-            ?: return@withContext Result.failure(accessibilityMissing())
-        if (!service.scrollForward(direction)) {
-            return@withContext Result.failure(IllegalStateException("Scroll was rejected."))
-        }
-        delay(350)
-        snapshot = service.dumpTree()
-        Result.success(Unit)
+    override suspend fun scroll(direction: String): Result<Unit> = gesture("scroll") { service ->
+        if (!service.scrollForward(direction)) error("Scroll was rejected.")
     }
 
     override suspend fun typeText(text: String, elementId: String?): Result<Unit> = withContext(Dispatchers.Main) {
@@ -131,6 +130,47 @@ class AndroidDeviceController(
         Result.success(Unit)
     }
 
+    override suspend fun clearText(elementId: String?): Result<Unit> = withContext(Dispatchers.Main) {
+        val service = VaAccessibilityService.instance
+            ?: return@withContext Result.failure(accessibilityMissing())
+        val target = elementId?.let { id ->
+            val current = snapshot ?: service.dumpTree().also { snapshot = it }
+            current.findById(id)
+                ?: return@withContext Result.failure(IllegalArgumentException("Unknown element_id '$id'."))
+        }
+        if (!service.clearText(target)) {
+            return@withContext Result.failure(IllegalStateException("Could not clear the target field."))
+        }
+        delay(200)
+        snapshot = service.dumpTree()
+        Result.success(Unit)
+    }
+
+    override suspend fun pressEnter(): Result<Unit> = withContext(Dispatchers.Main) {
+        val service = VaAccessibilityService.instance
+            ?: return@withContext Result.failure(accessibilityMissing())
+        if (service.pressImeEnter()) {
+            delay(300)
+            snapshot = service.dumpTree()
+            return@withContext Result.success(Unit)
+        }
+        val tree = snapshot ?: service.dumpTree().also { snapshot = it }
+        val search = tree.nodes.firstOrNull {
+            it.clickable && (
+                it.label.equals("Search", true) ||
+                    it.label.equals("Go", true) ||
+                    it.contentDescription.contains("search", true)
+                )
+        }
+        if (search != null && service.clickElement(search)) {
+            delay(400)
+            snapshot = service.dumpTree()
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException("Could not submit the current field. No IME enter action or Search control was available."))
+        }
+    }
+
     override suspend fun captureScreen(): Result<ScreenCapture> {
         val service = VaAccessibilityService.instance
             ?: return Result.failure(accessibilityMissing())
@@ -140,6 +180,11 @@ class AndroidDeviceController(
 
     override fun deviceInfo(): DeviceInfo {
         val metrics = context.resources.displayMetrics
+        val orientation = when (context.resources.configuration.orientation) {
+            Configuration.ORIENTATION_LANDSCAPE -> "landscape"
+            Configuration.ORIENTATION_PORTRAIT -> "portrait"
+            else -> "unknown"
+        }
         return DeviceInfo(
             manufacturer = Build.MANUFACTURER.orEmpty(),
             model = Build.MODEL.orEmpty(),
@@ -147,13 +192,20 @@ class AndroidDeviceController(
             widthPx = metrics.widthPixels,
             heightPx = metrics.heightPixels,
             accessibilityEnabled = accessibilityEnabled,
-            foregroundPackage = snapshot?.packageName,
+            foregroundPackage = snapshot?.packageName ?: VaAccessibilityService.lastPackageName,
+            androidVersion = Build.VERSION.RELEASE.orEmpty(),
+            densityDpi = metrics.densityDpi,
+            orientation = orientation,
+            activityName = snapshot?.activityName ?: VaAccessibilityService.lastClassName,
         )
     }
 
     override fun lastSnapshot(): UiTreeSnapshot? = snapshot
 
-    private suspend fun accessibilityAction(
+    override fun currentActivity(): String? =
+        snapshot?.activityName ?: VaAccessibilityService.lastClassName
+
+    private suspend fun gesture(
         label: String,
         block: (VaAccessibilityService) -> Unit,
     ): Result<Unit> = withContext(Dispatchers.Main) {
@@ -161,11 +213,21 @@ class AndroidDeviceController(
             ?: return@withContext Result.failure(accessibilityMissing())
         runCatching {
             block(service)
-            delay(250)
+            delay(300)
             snapshot = service.dumpTree()
         }.recoverCatching { error ->
             throw IllegalStateException("$label failed: ${error.message}", error)
         }
+    }
+
+    private suspend fun accessibilityAction(
+        label: String,
+        block: (VaAccessibilityService) -> Unit,
+    ): Result<Unit> = gesture(label, block)
+
+    private fun insideScreen(x: Int, y: Int): Boolean {
+        val metrics = context.resources.displayMetrics
+        return x in 0 until metrics.widthPixels && y in 0 until metrics.heightPixels
     }
 
     private fun accessibilityMissing(): IllegalStateException {

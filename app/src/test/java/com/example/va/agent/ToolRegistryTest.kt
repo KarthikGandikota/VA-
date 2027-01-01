@@ -3,6 +3,7 @@ package com.example.va.agent
 import com.example.va.device.DeviceController
 import com.example.va.device.DeviceInfo
 import com.example.va.device.InstalledApp
+import com.example.va.device.InstalledApps
 import com.example.va.device.ScreenCapture
 import com.example.va.device.UiTreeSnapshot
 import org.junit.Assert.assertEquals
@@ -17,20 +18,34 @@ class ToolRegistryTest {
     @Test
     fun registersRoadmapTools() {
         val expected = setOf(
+            "launch_app",
+            "close_app",
             "open_application",
             "close_application",
+            "open_app",
             "get_screen",
             "get_ui_tree",
+            "observe_screen",
             "find_element",
             "tap_element",
             "tap_coordinates",
+            "long_press",
+            "double_tap",
             "swipe",
             "scroll",
             "type_text",
+            "clear_text",
+            "press_enter",
             "press_back",
             "press_home",
             "wait_for_element",
+            "wait_for_screen",
             "get_device_info",
+            "get_installed_apps",
+            "get_connected_devices",
+            "get_current_activity",
+            "get_task_status",
+            "cancel_task",
         )
         assertEquals(expected, registry.names)
     }
@@ -58,11 +73,11 @@ internal class FakeDeviceController : DeviceController {
     override fun listLaunchableApps(): List<InstalledApp> = listOf(
         InstalledApp("YouTube", "com.google.android.youtube"),
         InstalledApp("Settings", "com.android.settings"),
+        InstalledApp("Calculator", "com.google.android.calculator"),
+        InstalledApp("Chrome", "com.android.chrome"),
     )
     override fun resolveApp(packageName: String?, appName: String?): InstalledApp? {
-        return listLaunchableApps().firstOrNull {
-            it.packageName.equals(packageName, true) || it.label.equals(appName, true)
-        }
+        return InstalledApps.resolve(listLaunchableApps(), packageName, appName)
     }
     override suspend fun openApplication(app: InstalledApp) = Result.success(Unit)
     override suspend fun closeApplication() = Result.success(Unit)

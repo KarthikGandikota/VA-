@@ -47,6 +47,11 @@ class TaskManager(
         return finished
     }
 
+    fun find(id: String): AgentTask? {
+        current?.takeIf { it.id == id }?.let { return it }
+        return readHistory().firstOrNull { it.id == id }
+    }
+
     fun history(limit: Int = 20): List<AgentTask> {
         val parsed = readHistory()
         return parsed.takeLast(limit).reversed()

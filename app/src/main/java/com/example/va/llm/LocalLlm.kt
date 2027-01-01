@@ -27,15 +27,19 @@ class LocalLlm {
         get() = model != null
 
     @Synchronized
-    fun load(modelPath: String) {
+    fun load(
+        modelPath: String,
+        contextTokens: Int = CONTEXT_TOKENS,
+        threads: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 6),
+        gpuLayers: Int = 0,
+    ) {
         closeLocked()
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
         model = LlamaModel(
             ModelParameters()
                 .setModel(modelPath)
-                .setCtxSize(CONTEXT_TOKENS)
-                .setThreads(threads)
-                .setGpuLayers(0)
+                .setCtxSize(contextTokens.coerceIn(1024, 8192))
+                .setThreads(threads.coerceIn(1, 8))
+                .setGpuLayers(gpuLayers.coerceAtLeast(0))
                 .setOffline(true)
                 .enableJinja(),
         )

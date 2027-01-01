@@ -16,6 +16,14 @@ import com.example.va.agent.TaskState
 import com.example.va.agent.ToolExecutor
 import com.example.va.agent.ToolRegistry
 import com.example.va.device.AndroidDeviceController
+import com.example.va.mcp.LocalControlServer
+import com.example.va.memory.ConversationRepository
+import com.example.va.memory.ExecutionHistoryRepository
+import com.example.va.memory.TaskRepository
+import com.example.va.memory.VaDatabase
+import com.example.va.perception.ScreenClassifier
+import com.example.va.security.TokenStore
+import com.example.va.skills.SkillRegistry
 import com.example.va.llm.ChatMessage
 import com.example.va.llm.LocalLlm
 import com.example.va.llm.ModelRepository
@@ -57,6 +65,17 @@ data class ChatUiState(
     val taskHistory: List<String> = emptyList(),
     val accessibilityEnabled: Boolean = false,
     val showTaskHistory: Boolean = false,
+    val showDashboard: Boolean = false,
+    val deviceSummary: String = "",
+    val uiTreeText: String = "",
+    val screenKind: String = "",
+    val screenshotPath: String? = null,
+    val failureLog: List<String> = emptyList(),
+    val installedApps: List<String> = emptyList(),
+    val controlServerRunning: Boolean = false,
+    val controlPort: Int = LocalControlServer.DEFAULT_PORT,
+    val controlTokenHint: String = "",
+    val pendingConfirmation: String? = null,
 )
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -67,18 +86,41 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val tts = LocalTts()
     private val mic = MicRecorder()
     private val device = AndroidDeviceController(application)
-    private val registry = ToolRegistry(DeviceTools.all(device))
     private val tasks = TaskManager(application)
+    private val executorHolder = arrayOfNulls<ToolExecutor>(1)
+    private val registry = ToolRegistry(
+        DeviceTools.all(
+            device = device,
+            tasks = tasks,
+            cancelHook = { runtimeCancel() },
+        ),
+    )
+    private val executor = ToolExecutor(
+        registry = registry,
+        confirmationGranted = { confirmationGranted },
+    ).also { executorHolder[0] = it }
     private val runtime = AgentRuntime(
         device = device,
         registry = registry,
-        executor = ToolExecutor(registry),
+        executor = executor,
         planner = AgentPlanner(llm, registry, HeuristicPlanner(device)),
         tasks = tasks,
     )
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val database = VaDatabase.create(application)
+    private val conversations = ConversationRepository(database.conversations())
+    private val taskRepo = TaskRepository(database.tasks())
+    private val historyRepo = ExecutionHistoryRepository(database.history())
+    private val tokens = TokenStore(application)
+    private val controlServer = LocalControlServer(registry, executor, tokens)
+    private val skills = SkillRegistry()
+    private var confirmationGranted = false
     private var generateJob: Job? = null
     private var speakJob: Job? = null
+
+    private fun runtimeCancel() {
+        runtime.cancel()
+    }
 
     private val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
@@ -143,21 +185,86 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun send(text: String) {
         val prompt = text.trim()
-        if (prompt.isEmpty() || !llm.isLoaded || _uiState.value.isGenerating) return
+        if (prompt.isEmpty() || _uiState.value.isGenerating) return
         refreshDeviceStatus()
         if (IntentRouter.shouldUseAgent(prompt, _uiState.value.agentMode)) {
             runAgent(prompt)
         } else {
+            if (!llm.isLoaded) return
             runChat(prompt)
         }
     }
 
     fun stop() {
+        runtime.cancel()
         generateJob?.cancel()
         generateJob = null
         speakJob?.cancel()
         tts.stopPlayback()
         _uiState.update { it.copy(isGenerating = false, isSpeaking = false) }
+    }
+
+    fun emergencyStop() {
+        stop()
+        controlServer.stop()
+        _uiState.update { it.copy(controlServerRunning = false, status = "Emergency stop.") }
+    }
+
+    fun toggleDashboard() {
+        _uiState.update { it.copy(showDashboard = !it.showDashboard, showTaskHistory = false) }
+        refreshInspector()
+    }
+
+    fun confirmSensitiveAction() {
+        confirmationGranted = true
+        val pending = _uiState.value.pendingConfirmation
+        _uiState.update { it.copy(pendingConfirmation = null) }
+        if (!pending.isNullOrBlank()) send(pending)
+        confirmationGranted = false
+    }
+
+    fun toggleControlServer() {
+        if (controlServer.isRunning) {
+            controlServer.stop()
+            _uiState.update { it.copy(controlServerRunning = false) }
+        } else {
+            controlServer.start()
+            _uiState.update {
+                it.copy(
+                    controlServerRunning = true,
+                    controlPort = controlServer.boundPort,
+                    controlTokenHint = tokens.controlToken(),
+                )
+            }
+        }
+    }
+
+    fun clearMemory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            conversations.clear()
+            taskRepo.clear()
+            historyRepo.clear()
+        }
+    }
+
+    fun refreshInspector() {
+        viewModelScope.launch {
+            val info = device.deviceInfo()
+            val tree = device.getUiTree().getOrNull()
+            val shot = if (device.accessibilityEnabled) device.captureScreen().getOrNull() else null
+            val classification = tree?.let { ScreenClassifier.classify(it) }
+            _uiState.update {
+                it.copy(
+                    deviceSummary = "${info.manufacturer} ${info.model} · Android ${info.androidVersion} · ${info.widthPx}x${info.heightPx} · ${info.orientation}",
+                    uiTreeText = tree?.compactText(24).orEmpty(),
+                    screenKind = classification?.kind.orEmpty(),
+                    screenshotPath = shot?.path,
+                    installedApps = device.listLaunchableApps().map { app -> "${app.label} (${app.packageName})" },
+                    accessibilityEnabled = device.accessibilityEnabled,
+                    taskHistory = tasks.historyLines(),
+                )
+            }
+        }
     }
 
     fun toggleSpeakReplies() {
@@ -215,6 +322,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         llm.close()
         stt.close()
         tts.close()
+        controlServer.stop()
         super.onCleared()
     }
 
@@ -308,6 +416,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                                     error = if (event.task.state == TaskState.FAILED) summary else null,
                                 )
                             }
+                            persistTask(event)
+                            if (event.task.state == TaskState.WAITING_FOR_USER) {
+                                _uiState.update { it.copy(pendingConfirmation = prompt) }
+                            }
                             if (_uiState.value.speakReplies) {
                                 speak(summary)
                             }
@@ -328,7 +440,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun appendAgentStep(line: String) {
-        _uiState.update { it.copy(agentSteps = it.agentSteps + line) }
+        _uiState.update { state ->
+            val failures = if (line.contains("[error]")) state.failureLog + line else state.failureLog
+            state.copy(agentSteps = state.agentSteps + line, failureLog = failures)
+        }
+    }
+
+    private fun persistTask(event: AgentEvent.Finished) {
+        viewModelScope.launch(Dispatchers.IO) {
+            conversations.append("user", event.task.instruction)
+            conversations.append("assistant", event.task.summary)
+            taskRepo.upsert(
+                id = event.task.id,
+                instruction = event.task.instruction,
+                state = event.task.state.name,
+                summary = event.task.summary,
+                startedAtMs = event.task.startedAtMs,
+                finishedAtMs = event.task.finishedAtMs,
+            )
+            event.task.steps.forEach { step ->
+                historyRepo.record(
+                    taskId = event.task.id,
+                    stepIndex = step.index,
+                    tool = step.call.tool,
+                    ok = step.result.ok,
+                    summary = step.result.compact(),
+                    failureClass = if (step.result.ok) null else com.example.va.agent.FailureClass.classify(step.result.error).name,
+                )
+            }
+        }
     }
 
     private fun startRecording() {

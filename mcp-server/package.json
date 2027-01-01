@@ -1,0 +1,11 @@
+{
+  "name": "va-mcp-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server that exposes VA Android device tools through the official TypeScript SDK.",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "zod": "3.25.76"
+  }
+}

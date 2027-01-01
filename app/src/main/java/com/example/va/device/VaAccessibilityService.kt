@@ -22,7 +22,13 @@ class VaAccessibilityService : AccessibilityService() {
         instance = this
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastPackageName = event.packageName?.toString()
+            lastClassName = event.className?.toString()
+        }
+    }
 
     override fun onInterrupt() = Unit
 
@@ -31,14 +37,19 @@ class VaAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    fun dumpTree(maxNodes: Int = 80): UiTreeSnapshot {
-        val root = rootInActiveWindow ?: return UiTreeSnapshot(packageName = "", nodes = emptyList())
+    fun dumpTree(maxNodes: Int = 140): UiTreeSnapshot {
+        val root = rootInActiveWindow ?: return UiTreeSnapshot(
+            packageName = lastPackageName.orEmpty(),
+            nodes = emptyList(),
+            activityName = lastClassName,
+        )
         return try {
             val nodes = mutableListOf<UiNode>()
-            walk(root, nodes, maxNodes)
+            walk(root, nodes, maxNodes, parentId = null)
             UiTreeSnapshot(
-                packageName = root.packageName?.toString().orEmpty(),
+                packageName = root.packageName?.toString().orEmpty().ifBlank { lastPackageName.orEmpty() },
                 nodes = nodes,
+                activityName = lastClassName,
             )
         } finally {
             recycleQuietly(root)
@@ -75,6 +86,21 @@ class VaAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun clearText(target: UiNode?): Boolean = setText(target, "")
+
+    fun pressImeEnter(): Boolean {
+        val node = findFocusedEditable() ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            } else {
+                false
+            }
+        } finally {
+            recycleQuietly(node)
+        }
+    }
+
     fun scrollForward(direction: String): Boolean {
         val root = rootInActiveWindow ?: return false
         return try {
@@ -100,6 +126,23 @@ class VaAccessibilityService : AccessibilityService() {
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 60)
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun longPress(x: Int, y: Int, durationMs: Long): Boolean {
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(400L, 2_000L))
+        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    fun doubleTap(x: Int, y: Int): Boolean {
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val first = GestureDescription.StrokeDescription(path, 0, 50)
+        val second = GestureDescription.StrokeDescription(path, 120, 50)
+        return dispatchGesture(
+            GestureDescription.Builder().addStroke(first).addStroke(second).build(),
+            null,
+            null,
+        )
     }
 
     fun swipe(startX: Int, startY: Int, endX: Int, endY: Int, durationMs: Long): Boolean {
@@ -168,7 +211,7 @@ class VaAccessibilityService : AccessibilityService() {
         )
     }
 
-    private fun walk(node: AccessibilityNodeInfo, out: MutableList<UiNode>, maxNodes: Int) {
+    private fun walk(node: AccessibilityNodeInfo, out: MutableList<UiNode>, maxNodes: Int, parentId: String?) {
         if (out.size >= maxNodes) return
         val interesting = node.isVisibleToUser && (
             node.isClickable ||
@@ -177,11 +220,13 @@ class VaAccessibilityService : AccessibilityService() {
                 !node.text.isNullOrBlank() ||
                 !node.contentDescription.isNullOrBlank()
             )
+        var nextParent = parentId
         if (interesting) {
             val rect = android.graphics.Rect()
             node.getBoundsInScreen(rect)
+            val id = "n${out.size}"
             out += UiNode(
-                id = "n${out.size}",
+                id = id,
                 text = node.text?.toString().orEmpty(),
                 contentDescription = node.contentDescription?.toString().orEmpty(),
                 viewId = node.viewIdResourceName.orEmpty(),
@@ -193,13 +238,17 @@ class VaAccessibilityService : AccessibilityService() {
                 focused = node.isFocused,
                 enabled = node.isEnabled,
                 bounds = UiBounds(rect.left, rect.top, rect.right, rect.bottom),
+                selected = node.isSelected,
+                visible = node.isVisibleToUser,
+                parentId = parentId,
             )
+            nextParent = id
         }
         for (index in 0 until node.childCount) {
             if (out.size >= maxNodes) break
             val child = node.getChild(index) ?: continue
             try {
-                walk(child, out, maxNodes)
+                walk(child, out, maxNodes, nextParent)
             } finally {
                 recycleQuietly(child)
             }
@@ -299,6 +348,14 @@ class VaAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var instance: VaAccessibilityService? = null
+            private set
+
+        @Volatile
+        var lastPackageName: String? = null
+            private set
+
+        @Volatile
+        var lastClassName: String? = null
             private set
 
         val isEnabled: Boolean
