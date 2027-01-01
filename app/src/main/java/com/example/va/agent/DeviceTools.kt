@@ -52,9 +52,14 @@ object DeviceTools {
         changesUi = true,
         permissions = listOf("launch_apps"),
     ) { args ->
+        val rawName = ToolArgs.string(args, "app_name")
+        val cleanedName = InstructionParser.cleanAppName(
+            rawName,
+            device.listLaunchableApps().map { it.label },
+        ) ?: rawName
         val app = device.resolveApp(
             packageName = ToolArgs.string(args, "package_name"),
-            appName = ToolArgs.string(args, "app_name"),
+            appName = cleanedName,
         ) ?: return@AgentTool ActionResult.failure(
             ToolNames.LAUNCH_APP,
             "Could not resolve an installed app from the given name or package.",

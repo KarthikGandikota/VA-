@@ -38,6 +38,14 @@ class RecoveryManager(
                 run(ToolCall("press_home"))
                 lastCall?.takeIf { ToolNames.canonical(it.tool) == ToolNames.LAUNCH_APP }?.let { run(it) }
             }
+            FailureClass.APP_NOT_FOUND -> {
+                run(ToolCall("get_installed_apps"))
+                val raw = lastCall?.args?.get("app_name")?.toString()
+                val cleaned = InstructionParser.cleanAppName(raw, device.listLaunchableApps().map { it.label })
+                if (!cleaned.isNullOrBlank() && !cleaned.equals(raw, ignoreCase = true)) {
+                    run(ToolCall("launch_app", mapOf("app_name" to cleaned)))
+                }
+            }
             else -> run(ToolCall("get_ui_tree"))
         }
         device.lastSnapshot()?.let { ScreenClassifier.classify(it) }

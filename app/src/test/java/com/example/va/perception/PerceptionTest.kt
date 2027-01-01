@@ -27,6 +27,45 @@ class PerceptionTest {
     }
 
     @Test
+    fun prefersSmallerExactMatchWhenLabelsRepeat() {
+        val calculator = UiTreeSnapshot(
+            packageName = "com.google.android.calculator",
+            nodes = listOf(
+                UiNode(
+                    id = "history",
+                    text = "8",
+                    contentDescription = "Result: 8",
+                    viewId = "history_result",
+                    className = "android.widget.TextView",
+                    packageName = "com.google.android.calculator",
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    focused = false,
+                    enabled = true,
+                    bounds = UiBounds(0, 72, 1084, 216),
+                ),
+                UiNode(
+                    id = "digit8",
+                    text = "",
+                    contentDescription = "8",
+                    viewId = "digit_8",
+                    className = "android.widget.Button",
+                    packageName = "com.google.android.calculator",
+                    clickable = true,
+                    editable = false,
+                    scrollable = false,
+                    focused = false,
+                    enabled = true,
+                    bounds = UiBounds(280, 1320, 536, 1571),
+                ),
+            ),
+        )
+        val match = SelectorEngine.best(calculator, Selector(text = "8"))
+        assertEquals("digit8", match!!.node.id)
+    }
+
+    @Test
     fun classifiesSearchAndDialogScreens() {
         val search = ScreenClassifier.classify(tree)
         assertEquals("search", search.kind)

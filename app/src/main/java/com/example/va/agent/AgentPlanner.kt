@@ -30,6 +30,13 @@ class AgentPlanner(
         observation: UiTreeSnapshot?,
         lastFoundId: String?,
     ): PlannerDecision {
+        heuristics.advance(instruction, executed, lastFoundId, observation)?.let { decision ->
+            return when (decision) {
+                is PlannerDecision.Done -> PlannerDecision.Done(successSummary(instruction, executed).ifBlank { decision.summary })
+                else -> decision
+            }
+        }
+
         if (heuristics.looksComplete(instruction, executed)) {
             return PlannerDecision.Done(successSummary(instruction, executed))
         }
@@ -256,6 +263,8 @@ class AgentPlanner(
         - Output JSON only.
         - Never invent element_id values. Observe first with get_ui_tree or find_element.
         - Never include shell commands.
+        - app_name must be only the application name, never the rest of the sentence.
+        - Split multi-step requests into separate tools in order.
         Schema:
         {"task":"...","steps":[{"id":1,"tool":"open_application","args":{"app_name":"YouTube"}}]}
         Task: $instruction

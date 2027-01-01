@@ -25,6 +25,10 @@ class RuntimeSupportTest {
         assertEquals(FailureClass.ELEMENT_NOT_FOUND, FailureClass.classify("No UI element matched the query."))
         assertEquals(FailureClass.TIMEOUT, FailureClass.classify("wait_for_element timed out after 8000 ms."))
         assertEquals(FailureClass.PERMISSION_DENIED, FailureClass.classify("Enable VA in Android Accessibility settings"))
+        assertEquals(
+            FailureClass.APP_NOT_FOUND,
+            FailureClass.classify("Could not resolve an installed app from the given name or package."),
+        )
     }
 
     @Test

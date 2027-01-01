@@ -205,9 +205,14 @@ class AgentRuntime(
             text.contains("home") && !text.contains("search") ->
                 executed.any { it.call.tool == "press_home" && it.result.ok }
             Regex("\\bopen\\b|\\blaunch\\b").containsMatchIn(text) && !text.contains("search") -> {
+                val parsed = InstructionParser.parse(instruction)
                 val launched = executed.lastOrNull { ToolNames.canonical(it.call.tool) == ToolNames.LAUNCH_APP && it.result.ok }
                 val expected = launched?.result?.data?.get("package_name")?.toString()
-                expected.isNullOrBlank() || tree == null || tree.packageName.isBlank() || tree.packageName == expected
+                val appVisible = expected.isNullOrBlank() || tree == null || tree.packageName.isBlank() ||
+                    tree.packageName == expected
+                val needsTap = parsed.clauses.any { it is CommandClause.FindOnScreen || it is CommandClause.Calculate }
+                val tapped = executed.any { it.call.tool == "tap_element" && it.result.ok }
+                appVisible && (!needsTap || tapped)
             }
             text.contains("search") -> {
                 val query = text.substringAfter("search").replace("for", " ").trim()
@@ -230,7 +235,7 @@ class AgentRuntime(
 }
 
 data class ExecutionLimits(
-    val maxSteps: Int = 24,
+    val maxSteps: Int = 36,
     val maxRecoveries: Int = 3,
     val taskTimeoutMs: Long = 120_000L,
 )

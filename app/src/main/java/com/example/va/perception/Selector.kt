@@ -36,7 +36,11 @@ object SelectorEngine {
             return listOf(RankedMatch(node, 100, "element_id"))
         }
         return tree.nodes.mapNotNull { node -> score(node, selector) }
-            .sortedWith(compareByDescending<RankedMatch> { it.score }.thenBy { it.node.bounds.top })
+            .sortedWith(
+                compareByDescending<RankedMatch> { it.score }
+                    .thenBy { it.node.bounds.width * it.node.bounds.height }
+                    .thenBy { it.node.bounds.top },
+            )
     }
 
     fun best(tree: UiTreeSnapshot, selector: Selector): RankedMatch? = find(tree, selector).firstOrNull()

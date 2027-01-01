@@ -13,6 +13,7 @@ enum class FailureClass {
     POLICY_DENIED,
     LOOP_DETECTED,
     CANCELLED,
+    APP_NOT_FOUND,
     UNKNOWN,
     ;
 
@@ -34,6 +35,8 @@ enum class FailureClass {
                 text.contains("loop") -> LOOP_DETECTED
                 text.contains("cancel") -> CANCELLED
                 text.contains("unchanged") -> SCREEN_UNCHANGED
+                text.contains("could not resolve") || text.contains("not installed") ||
+                    text.contains("no launch intent") -> APP_NOT_FOUND
                 else -> UNKNOWN
             }
         }
