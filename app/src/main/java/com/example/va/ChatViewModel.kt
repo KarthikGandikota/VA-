@@ -1,9 +1,21 @@
 package com.example.va
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.va.agent.AgentEvent
+import com.example.va.agent.AgentPlanner
+import com.example.va.agent.AgentRuntime
+import com.example.va.agent.DeviceTools
+import com.example.va.agent.HeuristicPlanner
+import com.example.va.agent.IntentRouter
+import com.example.va.agent.TaskManager
+import com.example.va.agent.TaskState
+import com.example.va.agent.ToolExecutor
+import com.example.va.agent.ToolRegistry
+import com.example.va.device.AndroidDeviceController
 import com.example.va.llm.ChatMessage
 import com.example.va.llm.LocalLlm
 import com.example.va.llm.ModelRepository
@@ -39,6 +51,12 @@ data class ChatUiState(
     val isTranscribing: Boolean = false,
     val isSpeaking: Boolean = false,
     val speakReplies: Boolean = true,
+    val agentMode: Boolean = false,
+    val agentState: String = TaskState.IDLE.name,
+    val agentSteps: List<String> = emptyList(),
+    val taskHistory: List<String> = emptyList(),
+    val accessibilityEnabled: Boolean = false,
+    val showTaskHistory: Boolean = false,
 )
 
 class ChatViewModel(application: Application) : AndroidViewModel(application) {
@@ -48,6 +66,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val stt = LocalStt()
     private val tts = LocalTts()
     private val mic = MicRecorder()
+    private val device = AndroidDeviceController(application)
+    private val registry = ToolRegistry(DeviceTools.all(device))
+    private val tasks = TaskManager(application)
+    private val runtime = AgentRuntime(
+        device = device,
+        registry = registry,
+        executor = ToolExecutor(registry),
+        planner = AgentPlanner(llm, registry, HeuristicPlanner(device)),
+        tasks = tasks,
+    )
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private var generateJob: Job? = null
     private var speakJob: Job? = null
 
@@ -61,6 +90,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 discoveredModels = discovered,
                 modelName = models.savedDisplayName() ?: saved?.name,
+                agentMode = prefs.getBoolean(KEY_AGENT_MODE, false),
+                taskHistory = tasks.historyLines(),
+                accessibilityEnabled = device.accessibilityEnabled,
             )
         }
         val autoLoad = saved ?: discovered.singleOrNull()
@@ -112,7 +144,81 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun send(text: String) {
         val prompt = text.trim()
         if (prompt.isEmpty() || !llm.isLoaded || _uiState.value.isGenerating) return
+        refreshDeviceStatus()
+        if (IntentRouter.shouldUseAgent(prompt, _uiState.value.agentMode)) {
+            runAgent(prompt)
+        } else {
+            runChat(prompt)
+        }
+    }
 
+    fun stop() {
+        generateJob?.cancel()
+        generateJob = null
+        speakJob?.cancel()
+        tts.stopPlayback()
+        _uiState.update { it.copy(isGenerating = false, isSpeaking = false) }
+    }
+
+    fun toggleSpeakReplies() {
+        _uiState.update { it.copy(speakReplies = !it.speakReplies) }
+        if (!_uiState.value.speakReplies) {
+            tts.stopPlayback()
+            _uiState.update { it.copy(isSpeaking = false) }
+        }
+    }
+
+    fun toggleAgentMode() {
+        val enabled = !_uiState.value.agentMode
+        prefs.edit().putBoolean(KEY_AGENT_MODE, enabled).apply()
+        _uiState.update {
+            it.copy(
+                agentMode = enabled,
+                status = statusLine(it.copy(agentMode = enabled)),
+            )
+        }
+        refreshDeviceStatus()
+    }
+
+    fun toggleTaskHistory() {
+        _uiState.update {
+            it.copy(
+                showTaskHistory = !it.showTaskHistory,
+                taskHistory = tasks.historyLines(),
+            )
+        }
+    }
+
+    fun refreshDeviceStatus() {
+        _uiState.update {
+            it.copy(
+                accessibilityEnabled = device.accessibilityEnabled,
+                taskHistory = tasks.historyLines(),
+            )
+        }
+    }
+
+    fun toggleMic() {
+        if (_uiState.value.isRecording) {
+            finishRecording()
+        } else {
+            startRecording()
+        }
+    }
+
+    override fun onCleared() {
+        generateJob?.cancel()
+        speakJob?.cancel()
+        if (mic.isRecording) {
+            runCatching { mic.stop() }
+        }
+        llm.close()
+        stt.close()
+        tts.close()
+        super.onCleared()
+    }
+
+    private fun runChat(prompt: String) {
         val userMessage = ChatMessage(Role.User, prompt)
         val history = _uiState.value.messages + userMessage
         _uiState.update {
@@ -120,6 +226,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 messages = history + ChatMessage(Role.Assistant, ""),
                 isGenerating = true,
                 error = null,
+                agentSteps = emptyList(),
             )
         }
         tts.stopPlayback()
@@ -152,40 +259,76 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun stop() {
-        generateJob?.cancel()
-        generateJob = null
-        speakJob?.cancel()
+    private fun runAgent(prompt: String) {
+        val userMessage = ChatMessage(Role.User, prompt)
+        _uiState.update {
+            it.copy(
+                messages = it.messages + userMessage + ChatMessage(Role.Assistant, "Working on it…"),
+                isGenerating = true,
+                error = null,
+                agentSteps = emptyList(),
+                agentState = TaskState.PLANNING.name,
+            )
+        }
         tts.stopPlayback()
-        _uiState.update { it.copy(isGenerating = false, isSpeaking = false) }
-    }
-
-    fun toggleSpeakReplies() {
-        _uiState.update { it.copy(speakReplies = !it.speakReplies) }
-        if (!_uiState.value.speakReplies) {
-            tts.stopPlayback()
-            _uiState.update { it.copy(isSpeaking = false) }
-        }
-    }
-
-    fun toggleMic() {
-        if (_uiState.value.isRecording) {
-            finishRecording()
-        } else {
-            startRecording()
-        }
-    }
-
-    override fun onCleared() {
         generateJob?.cancel()
-        speakJob?.cancel()
-        if (mic.isRecording) {
-            runCatching { mic.stop() }
+        generateJob = viewModelScope.launch {
+            try {
+                runtime.run(prompt).collect { event ->
+                    when (event) {
+                        is AgentEvent.StateChanged -> {
+                            _uiState.update {
+                                it.copy(
+                                    agentState = event.state.name,
+                                    status = "Agent • ${event.state.name.lowercase()} • ${event.detail}",
+                                )
+                            }
+                        }
+                        is AgentEvent.PlanReady -> {
+                            val planLine = event.plan.steps.joinToString(" → ") { it.tool }
+                            appendAgentStep("Plan (${event.plan.source}): $planLine")
+                        }
+                        is AgentEvent.StepFinished -> {
+                            appendAgentStep(event.step.result.compact())
+                        }
+                        is AgentEvent.Finished -> {
+                            val summary = event.task.summary.ifBlank {
+                                if (event.task.state == TaskState.COMPLETED) "Done." else "The task failed."
+                            }
+                            _uiState.update { state ->
+                                val messages = state.messages.toMutableList()
+                                if (messages.isNotEmpty() && messages.last().role == Role.Assistant) {
+                                    messages[messages.lastIndex] = ChatMessage(Role.Assistant, summary)
+                                }
+                                state.copy(
+                                    messages = messages,
+                                    agentState = event.task.state.name,
+                                    taskHistory = tasks.historyLines(),
+                                    status = statusLine(state.copy(agentState = event.task.state.name)),
+                                    error = if (event.task.state == TaskState.FAILED) summary else null,
+                                )
+                            }
+                            if (_uiState.value.speakReplies) {
+                                speak(summary)
+                            }
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _uiState.update {
+                    it.copy(error = error.message ?: "Agent task failed.")
+                }
+            } finally {
+                _uiState.update { it.copy(isGenerating = false) }
+                refreshDeviceStatus()
+            }
         }
-        llm.close()
-        stt.close()
-        tts.close()
-        super.onCleared()
+    }
+
+    private fun appendAgentStep(line: String) {
+        _uiState.update { it.copy(agentSteps = it.agentSteps + line) }
     }
 
     private fun startRecording() {
@@ -317,7 +460,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             state.modelName?.let { add(it) }
             if (state.sttReady) add("STT")
             if (state.ttsReady) add("TTS")
+            if (state.agentMode) add("Agent")
         }
         return parts.joinToString(" • ")
+    }
+
+    companion object {
+        private const val PREFS_NAME = "va_agent"
+        private const val KEY_AGENT_MODE = "agent_mode"
     }
 }

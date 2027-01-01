@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">VA</string>
+    <string name="accessibility_service_description">VA uses accessibility to read the current screen, find controls, and perform taps, typing, and scrolling for on-device agent tasks. Screen content stays on this phone.</string>
 </resources>

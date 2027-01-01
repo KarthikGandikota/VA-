@@ -1,8 +1,10 @@
 package com.example.va.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -49,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.va.ChatUiState
@@ -72,6 +75,11 @@ fun ChatRoute(viewModel: ChatViewModel = viewModel()) {
         if (granted) viewModel.toggleMic()
     }
 
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshDeviceStatus()
+        onPauseOrDispose { }
+    }
+
     ChatScreen(
         state = state,
         onChooseModel = { picker.launch(arrayOf("*/*")) },
@@ -79,6 +87,11 @@ fun ChatRoute(viewModel: ChatViewModel = viewModel()) {
         onSend = viewModel::send,
         onStop = viewModel::stop,
         onToggleSpeak = viewModel::toggleSpeakReplies,
+        onToggleAgent = viewModel::toggleAgentMode,
+        onToggleHistory = viewModel::toggleTaskHistory,
+        onOpenAccessibility = {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        },
         onMic = {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -102,6 +115,9 @@ fun ChatScreen(
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onToggleSpeak: () -> Unit,
+    onToggleAgent: () -> Unit,
+    onToggleHistory: () -> Unit,
+    onOpenAccessibility: () -> Unit,
     onMic: () -> Unit,
 ) {
     Scaffold(
@@ -121,6 +137,14 @@ fun ChatScreen(
                     }
                 },
                 actions = {
+                    if (state.isModelLoaded) {
+                        TextButton(onClick = onToggleAgent) {
+                            Text(if (state.agentMode) "Agent on" else "Agent off")
+                        }
+                        TextButton(onClick = onToggleHistory) {
+                            Text(if (state.showTaskHistory) "Chat" else "Tasks")
+                        }
+                    }
                     if (state.ttsReady && state.isModelLoaded) {
                         TextButton(onClick = onToggleSpeak) {
                             Text(if (state.speakReplies) "Voice on" else "Voice off")
@@ -174,21 +198,118 @@ fun ChatScreen(
                 }
 
                 else -> {
-                    MessageList(
-                        messages = state.messages,
-                        isGenerating = state.isGenerating,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Composer(
-                        enabled = !state.isImporting && !state.isTranscribing,
-                        isGenerating = state.isGenerating,
-                        isRecording = state.isRecording,
-                        micEnabled = state.sttReady,
-                        onSend = onSend,
-                        onStop = onStop,
-                        onMic = onMic,
-                    )
+                    if (!state.accessibilityEnabled) {
+                        AccessibilityBanner(onOpenAccessibility = onOpenAccessibility)
+                    }
+                    if (state.showTaskHistory) {
+                        TaskHistoryPane(
+                            history = state.taskHistory,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        if (state.agentSteps.isNotEmpty()) {
+                            AgentStepLog(steps = state.agentSteps, agentState = state.agentState)
+                        }
+                        MessageList(
+                            messages = state.messages,
+                            isGenerating = state.isGenerating,
+                            agentMode = state.agentMode,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Composer(
+                            enabled = !state.isImporting && !state.isTranscribing,
+                            isGenerating = state.isGenerating,
+                            isRecording = state.isRecording,
+                            micEnabled = state.sttReady,
+                            agentMode = state.agentMode,
+                            onSend = onSend,
+                            onStop = onStop,
+                            onMic = onMic,
+                        )
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccessibilityBanner(onOpenAccessibility: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("Enable VA accessibility", fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Screen reading, taps, typing, and screenshots need the VA accessibility service.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = onOpenAccessibility) {
+                Text("Open accessibility settings")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentStepLog(steps: List<String>, agentState: String) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = "Agent · $agentState",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        steps.takeLast(4).forEach { step ->
+            Text(
+                text = step,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TaskHistoryPane(
+    history: List<String>,
+    modifier: Modifier = Modifier,
+) {
+    if (history.isEmpty()) {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                "No agent tasks yet.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(history) { line ->
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
+            ) {
+                Text(
+                    text = line,
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
     }
@@ -214,7 +335,7 @@ private fun SetupPane(
                 Text("Offline assistant", style = MaterialTheme.typography.headlineSmall)
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Chat, listen, and speak fully on this phone. Load a GGUF for answers. Speech models are picked up from app storage automatically.",
+                    "Chat, listen, speak, and run on-device agent tasks. Load a GGUF for answers. Speech models are picked up from app storage automatically.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -271,6 +392,7 @@ private fun speechStatus(state: ChatUiState): String {
 private fun MessageList(
     messages: List<ChatMessage>,
     isGenerating: Boolean,
+    agentMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -283,7 +405,11 @@ private fun MessageList(
     if (messages.isEmpty()) {
         Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                "Ask by typing or tap Mic. Everything stays on this phone.",
+                if (agentMode) {
+                    "Ask VA to open an app, go home, or read the screen."
+                } else {
+                    "Ask by typing or tap Mic. Everything stays on this phone."
+                },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -337,6 +463,7 @@ private fun Composer(
     isGenerating: Boolean,
     isRecording: Boolean,
     micEnabled: Boolean,
+    agentMode: Boolean,
     onSend: (String) -> Unit,
     onStop: () -> Unit,
     onMic: () -> Unit,
@@ -354,7 +481,7 @@ private fun Composer(
             onValueChange = { draft = it },
             modifier = Modifier.weight(1f),
             enabled = enabled && !isGenerating && !isRecording,
-            placeholder = { Text("Ask something") },
+            placeholder = { Text(if (agentMode) "Tell VA what to do" else "Ask something") },
             maxLines = 4,
         )
         OutlinedButton(
