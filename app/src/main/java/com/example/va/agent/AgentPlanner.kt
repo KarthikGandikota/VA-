@@ -125,8 +125,12 @@ class AgentPlanner(
         val last = executed.lastOrNull() ?: return null
         if (!last.result.ok) return null
         val alreadyTyped = executed.any { it.call.tool == "type_text" && it.result.ok }
-        if (alreadyTyped) {
+        val submitted = executed.any { it.call.tool == "press_enter" && it.result.ok }
+        if (alreadyTyped && submitted) {
             return PlannerDecision.Done("Searched for $query.")
+        }
+        if (alreadyTyped && !submitted) {
+            return PlannerDecision.Act(ToolCall("press_enter"), "Submit the search query.")
         }
         val foundSearch = executed.lastOrNull { it.call.tool == "find_element" && it.result.ok }
             ?: executed.lastOrNull { it.call.tool == "wait_for_element" && it.result.ok }

@@ -12,7 +12,7 @@ class HeuristicPlannerTest {
     fun plansOpenHomeAndSearch() {
         val open = planner.plan("Open YouTube")
         assertNotNull(open)
-        assertEquals("open_application", open!!.steps.single().tool)
+        assertEquals("launch_app", open!!.steps.single().tool)
         assertEquals("com.google.android.youtube", open.steps.single().args["package_name"])
 
         val home = planner.plan("go home")
@@ -21,7 +21,7 @@ class HeuristicPlannerTest {
         val search = planner.plan("Open YouTube and search for ESP32 tutorials")
         assertNotNull(search)
         assertTrue(search!!.source.startsWith("heuristic-search:"))
-        assertEquals("open_application", search.steps.first().tool)
+        assertEquals("launch_app", search.steps.first().tool)
         assertTrue(search.steps.any { it.tool == "wait_for_element" })
     }
 

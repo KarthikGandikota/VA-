@@ -17,3 +17,8 @@ local.properties
 *.tar.bz2
 /models/
 /app/src/main/assets/models/
+/mcp-server/node_modules/
+__pycache__/
+*.pyc
+/app/build/
+*.apk

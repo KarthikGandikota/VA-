@@ -3,16 +3,29 @@ package com.example.va.agent
 class ToolRegistry(
     tools: List<AgentTool>,
 ) {
-    private val toolsByName = tools.associateBy { it.name }
+    private val toolsByName = tools.associateBy { it.name }.toMutableMap()
+
+    init {
+        ToolNames.ALIASES.forEach { (alias, canonical) ->
+            val target = toolsByName[canonical]
+            if (target != null && alias !in toolsByName) {
+                toolsByName[alias] = target.copy(name = alias)
+            }
+        }
+    }
 
     val names: Set<String> get() = toolsByName.keys
 
     fun all(): List<AgentTool> = toolsByName.values.sortedBy { it.name }
 
-    fun get(name: String): AgentTool? = toolsByName[name]
+    fun canonicalTools(): List<AgentTool> = toolsByName.values
+        .filter { it.name == ToolNames.canonical(it.name) }
+        .sortedBy { it.name }
+
+    fun get(name: String): AgentTool? = toolsByName[name] ?: toolsByName[ToolNames.canonical(name)]
 
     fun catalogText(): String {
-        return all().joinToString("\n") { tool ->
+        return canonicalTools().joinToString("\n") { tool ->
             val params = if (tool.parameters.isEmpty()) {
                 "none"
             } else {

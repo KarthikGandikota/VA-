@@ -29,6 +29,9 @@ data class UiNode(
     val focused: Boolean,
     val enabled: Boolean,
     val bounds: UiBounds,
+    val selected: Boolean = false,
+    val visible: Boolean = true,
+    val parentId: String? = null,
 ) {
     val label: String
         get() = text.ifBlank { contentDescription }.ifBlank { viewId.substringAfterLast('/') }
@@ -66,6 +69,8 @@ data class UiNode(
             if (editable) add("editable")
             if (scrollable) add("scrollable")
             if (focused) add("focused")
+            if (selected) add("selected")
+            if (!enabled) add("disabled")
         }.joinToString(",")
         val kind = className.substringAfterLast('.').ifBlank { "View" }
         val shown = label.ifBlank { "-" }.take(80)
@@ -77,11 +82,14 @@ data class UiTreeSnapshot(
     val packageName: String,
     val nodes: List<UiNode>,
     val capturedAtMs: Long = System.currentTimeMillis(),
+    val activityName: String? = null,
 ) {
     fun compactText(limit: Int = 40): String {
         if (nodes.isEmpty()) return "(empty UI tree for $packageName)"
         return buildString {
-            append("package=").append(packageName).append('\n')
+            append("package=").append(packageName)
+            activityName?.let { append(" activity=").append(it) }
+            append('\n')
             nodes.take(limit).forEach { append(it.compactLine()).append('\n') }
             if (nodes.size > limit) append("… ${nodes.size - limit} more nodes")
         }.trim()

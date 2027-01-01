@@ -30,6 +30,9 @@ class TaskStateTest {
     @Test
     fun rejectsIllegalJump() {
         assertFalse(TaskState.IDLE.canTransitionTo(TaskState.COMPLETED))
+        assertTrue(TaskState.EXECUTING.canTransitionTo(TaskState.CANCELLED))
+        assertTrue(TaskState.PLANNING.canTransitionTo(TaskState.READY))
+        assertTrue(TaskState.EXECUTING.canTransitionTo(TaskState.WAITING_FOR_USER))
         val failed = runCatching { TaskState.IDLE.transitionTo(TaskState.OBSERVING) }.isFailure
         assertTrue(failed)
     }

@@ -17,20 +17,34 @@ class ToolRegistryTest {
     @Test
     fun registersRoadmapTools() {
         val expected = setOf(
+            "launch_app",
+            "close_app",
             "open_application",
             "close_application",
+            "open_app",
             "get_screen",
             "get_ui_tree",
+            "observe_screen",
             "find_element",
             "tap_element",
             "tap_coordinates",
+            "long_press",
+            "double_tap",
             "swipe",
             "scroll",
             "type_text",
+            "clear_text",
+            "press_enter",
             "press_back",
             "press_home",
             "wait_for_element",
+            "wait_for_screen",
             "get_device_info",
+            "get_installed_apps",
+            "get_connected_devices",
+            "get_current_activity",
+            "get_task_status",
+            "cancel_task",
         )
         assertEquals(expected, registry.names)
     }

@@ -1,0 +1,49 @@
+package com.example.va.memory
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "conversations")
+data class ConversationEntity(
+    @PrimaryKey val id: String,
+    val role: String,
+    val content: String,
+    val createdAtMs: Long,
+)
+
+@Entity(tableName = "tasks")
+data class TaskEntity(
+    @PrimaryKey val id: String,
+    val instruction: String,
+    val state: String,
+    val summary: String,
+    val startedAtMs: Long,
+    val finishedAtMs: Long?,
+)
+
+@Entity(tableName = "execution_history")
+data class ExecutionHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val taskId: String,
+    val stepIndex: Int,
+    val tool: String,
+    val ok: Boolean,
+    val summary: String,
+    val failureClass: String?,
+    val createdAtMs: Long,
+)
+
+@Entity(tableName = "user_preferences")
+data class UserPreferenceEntity(
+    @PrimaryKey val key: String,
+    val value: String,
+    val updatedAtMs: Long,
+)
+
+@Entity(tableName = "skills")
+data class SkillEntity(
+    @PrimaryKey val name: String,
+    val version: String,
+    val definitionJson: String,
+    val updatedAtMs: Long,
+)

@@ -24,15 +24,16 @@ class HeuristicPlanner(
         val last = steps.last().result
         val text = instruction.lowercase()
         return when {
-            HOME.matches(instruction.trim()) -> last.tool == "press_home" || last.tool == "close_application"
+            HOME.matches(instruction.trim()) -> last.tool in setOf("press_home", "close_application", "close_app")
             BACK.matches(instruction.trim()) -> last.tool == "press_back"
             INFO.containsMatchIn(text) -> last.tool == "get_device_info"
-            SCREEN.containsMatchIn(text) -> last.tool == "get_ui_tree" || last.tool == "get_screen"
-            SEARCH.containsMatchIn(text) -> last.tool == "type_text" &&
-                steps.any { it.call.tool == "open_application" && it.result.ok }
+            SCREEN.containsMatchIn(text) -> last.tool in setOf("get_ui_tree", "get_screen", "observe_screen")
+            SEARCH.containsMatchIn(text) -> last.tool in setOf("press_enter", "wait_for_screen", "observe_screen") &&
+                steps.any { ToolNames.canonical(it.call.tool) == ToolNames.LAUNCH_APP && it.result.ok } &&
+                steps.any { it.call.tool == "type_text" && it.result.ok }
             OPEN.containsMatchIn(text) && !SEARCH.containsMatchIn(text) ->
-                last.tool == "open_application"
-            CLOSE.containsMatchIn(text) -> last.tool == "close_application" || last.tool == "press_home"
+                ToolNames.canonical(last.tool) == ToolNames.LAUNCH_APP
+            CLOSE.containsMatchIn(text) -> last.tool in setOf("close_application", "close_app", "press_home")
             else -> false
         }
     }
@@ -74,7 +75,7 @@ class HeuristicPlanner(
         } else {
             mapOf("app_name" to target)
         }
-        return AgentPlan(text, listOf(PlanStep(1, "open_application", args)), "heuristic")
+        return AgentPlan(text, listOf(PlanStep(1, "launch_app", args)), "heuristic")
     }
 
     private fun closePlan(text: String): AgentPlan? {
@@ -107,7 +108,7 @@ class HeuristicPlanner(
         return AgentPlan(
             task = text,
             steps = listOf(
-                PlanStep(1, "open_application", openArgs),
+                PlanStep(1, "launch_app", openArgs),
                 PlanStep(2, "wait_for_element", mapOf("text" to "Search", "timeout_ms" to 8_000)),
                 PlanStep(3, "find_element", mapOf("text" to "Search")),
                 PlanStep(4, "get_ui_tree"),
